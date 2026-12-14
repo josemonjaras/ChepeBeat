@@ -36,9 +36,15 @@ try {
    if(-not(Test-Path $release)){$release=Join-Path $work 'build\windows\runner\Release'}
    $dest=Join-Path $out 'ChepeBeat-Windows'; New-Item $dest -ItemType Directory -Force|Out-Null
    Copy-Item (Join-Path $release '*') $dest -Recurse -Force
-   $iscc=Get-Command ISCC.exe -ErrorAction SilentlyContinue
-   if(-not $iscc){$candidate=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe';if(Test-Path $candidate){$iscc=Get-Item $candidate}}
-   if($iscc){& $iscc.FullName (Join-Path $root 'installer\ChepeBeat.iss');if($LASTEXITCODE -ne 0){throw 'Falló Inno Setup.'}}else{Write-Host 'Inno Setup no detectado. La carpeta portable está disponible.' -ForegroundColor Yellow}
+   $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+   if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+     $command = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+     if (-not $command) { throw 'Inno Setup no detectado; no se puede generar el instalador.' }
+     $iscc = $command.Path
+   }
+   & $iscc (Join-Path $root 'installer\ChepeBeat.iss')
+   if ($LASTEXITCODE -ne 0) { throw 'Falló Inno Setup.' }
+   if (-not (Test-Path (Join-Path $out 'ChepeBeat-Windows-Setup.exe') -PathType Leaf)) { throw 'No se generó el instalador EXE.' }
  }
  Write-Host "Resultado: $out" -ForegroundColor Green
 } finally {Pop-Location}
