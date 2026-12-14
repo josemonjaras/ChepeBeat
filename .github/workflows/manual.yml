@@ -1,0 +1,62 @@
+name: Compilar ChepeBeat
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compilar:
+    name: ${{ matrix.target }}
+    runs-on: windows-2025
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android, windows]
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar Java
+        if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Preparar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - name: Instalar Inno Setup
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar Inno Setup.' }
+          }
+          if (!(Test-Path $iscc)) { throw 'No se encuentra ISCC.exe.' }
+      - name: Diagnóstico Flutter
+        shell: pwsh
+        run: flutter doctor -v
+      - name: Compilar y ejecutar pruebas
+        shell: pwsh
+        run: ./tools/Build.ps1 -Target ${{ matrix.target }}
+      - name: Publicar APK
+        if: matrix.target == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChepeBeat-Android-APK
+          path: SALIDA/ChepeBeat-Android-pruebas.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publicar instalador EXE
+        if: matrix.target == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChepeBeat-Windows-EXE
+          path: SALIDA/ChepeBeat-Windows-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
