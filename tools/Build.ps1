@@ -6,6 +6,12 @@ $work=Join-Path $root 'build_project'; $out=Join-Path $root 'SALIDA'; New-Item $
 Push-Location $work
 try {
  if($Target -in @('android','both')){
+   # Avoid Kotlin incremental-cache failures across Windows drive roots in CI.
+   $gradleProps = Join-Path $work 'android\gradle.properties'
+   $gradleText = Get-Content $gradleProps -Raw
+   $gradleText = [regex]::Replace($gradleText, '(?m)^kotlin\.incremental\s*=.*\r?\n?', '')
+   $gradleText = $gradleText.TrimEnd() + "`n" + 'kotlin.incremental=false' + "`n"
+   [IO.File]::WriteAllText($gradleProps,$gradleText,[Text.UTF8Encoding]::new($false))
    & flutter build apk --release
    if($LASTEXITCODE -ne 0){throw 'Falló la compilación Android.'}
    Copy-Item 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $out 'ChepeBeat-Android-pruebas.apk') -Force
