@@ -12,17 +12,36 @@ try {
    $gradleText = [regex]::Replace($gradleText, '(?m)^kotlin\.incremental\s*=.*\r?\n?', '')
    $gradleText = $gradleText.TrimEnd() + "`n" + 'kotlin.incremental=false' + "`n"
    [IO.File]::WriteAllText($gradleProps,$gradleText,[Text.UTF8Encoding]::new($false))
-   # audiotags 1.4.5 requires a newer compile SDK for AndroidX.
+   # Align explicit legacy Android plugin compile SDKs with AndroidX API 36.
+   # Do not change targetSdk or minSdk, or reduce any newer compile SDK.
    $plugins = Get-Content '.flutter-plugins-dependencies' -Raw | ConvertFrom-Json
-   $audioPlugin = $plugins.plugins.android | Where-Object { $_.name -eq 'audiotags' } | Select-Object -First 1
-   if (-not $audioPlugin) { throw 'No se encuentra audiotags para Android.' }
-   $audioGradle = Join-Path $audioPlugin.path 'android\build.gradle'
-   $audioText = Get-Content $audioGradle -Raw
-   if ($audioText -match '(?m)^\s*compileSdkVersion\s+31\s*$') {
-     $audioText = [regex]::Replace($audioText, '(?m)^(\s*compileSdkVersion\s+)31(?=\s*$)', '${1}36')
-     [IO.File]::WriteAllText($audioGradle,$audioText,[Text.UTF8Encoding]::new($false))
-   } elseif ($audioText -notmatch '(?m)^\s*compileSdkVersion\s+36\s*$') {
-     throw 'Cambio inesperado de compileSdk de audiotags.'
+   $sdkPattern = '(?m)^([ \t]*compileSdk(?:Version)?[ \t]*(?:=[ \t]*|\([ \t]*|[ \t]+))(\d+)(?=[ \t]*(?:\)|;|//|\r?$))'
+   $patched = @()
+   foreach ($plugin in $plugins.plugins.android) {
+     foreach ($filename in @('build.gradle','build.gradle.kts')) {
+       $gradlePath = Join-Path $plugin.path ('android\' + $filename)
+       if (-not (Test-Path -LiteralPath $gradlePath -PathType Leaf)) { continue }
+       $original = Get-Content -LiteralPath $gradlePath -Raw
+       $updated = [regex]::Replace($original,$sdkPattern,[System.Text.RegularExpressions.MatchEvaluator]{
+         param($match)
+         if ([int]$match.Groups[2].Value -lt 36) { return $match.Groups[1].Value + '36' }
+         return $match.Value
+       })
+       if ($updated -ne $original) {
+         [IO.File]::WriteAllText($gradlePath,$updated,[Text.UTF8Encoding]::new($false))
+         $patched += $plugin.name
+         Write-Host ('compileSdk 36: ' + $plugin.name)
+       }
+     }
+   }
+   foreach ($required in @('audiotags','file_picker')) {
+     if ($required -notin $patched) {
+       $p = $plugins.plugins.android | Where-Object { $_.name -eq $required } | Select-Object -First 1
+       if (-not $p) { throw ('No se encuentra el complemento ' + $required) }
+       $paths = @('build.gradle','build.gradle.kts') | ForEach-Object { Join-Path $p.path ('android\' + $_) } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+       $matchesFound = @($paths | ForEach-Object { [regex]::Matches((Get-Content -LiteralPath $_ -Raw),$sdkPattern) } | Where-Object { [int]$_.Groups[2].Value -ge 36 })
+       if ($matchesFound.Count -eq 0) { throw ('No se pudo verificar compileSdk >= 36 de ' + $required) }
+     }
    }
    & flutter build apk --release
    if($LASTEXITCODE -ne 0){throw 'Falló la compilación Android.'}
