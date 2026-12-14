@@ -1,0 +1,27 @@
+name: chepebeat
+description: Reproductor multimedia local de ChepeBeat.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  media_kit: 1.2.6
+  media_kit_video: 2.0.1
+  media_kit_libs_video: 1.0.7
+  audio_service: 0.18.18
+  audio_session: ^0.2.2
+  file_picker: 8.3.7
+  audiotags: 1.4.5
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  window_manager: 0.5.1
+  screen_retriever: 0.2.0
+  url_launcher: ^6.3.1
+  webview_flutter: ^4.10.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

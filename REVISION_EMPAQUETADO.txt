@@ -1,0 +1,7 @@
+Verificación ejecutada en el entorno de entrega:
+- YAML leído correctamente.
+- XML Android bien formado.
+- 30 valores de velocidad comprobados contra la escala acordada.
+- Archivos de compilación y pruebas presentes.
+- Delimitadores básicos de los archivos Dart revisados (no sustituye el analizador Dart).
+No ejecutados: flutter pub get, flutter analyze, flutter test, compilación APK/Windows ni pruebas en dispositivos.
