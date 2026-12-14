@@ -1,6 +1,16 @@
 name: Compilar ChepeBeat
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'platform/**'
+      - 'tools/**'
+      - 'test/**'
+      - 'installer/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/manual.yml'
 permissions:
   contents: read
 jobs:
