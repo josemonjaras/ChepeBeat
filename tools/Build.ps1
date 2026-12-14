@@ -11,6 +11,19 @@ try {
    Copy-Item 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $out 'ChepeBeat-Android-pruebas.apk') -Force
  }
  if($Target -in @('windows','both')){
+   # CMake 4.x cannot extract archives through Flutter plugin symlinks.
+   $plugins = Get-Content '.flutter-plugins-dependencies' -Raw | ConvertFrom-Json
+   $audioPlugin = $plugins.plugins.windows | Where-Object { $_.name -eq 'audiotags' } | Select-Object -First 1
+   if (-not $audioPlugin) { throw 'No se encuentra la dependencia nativa audiotags.' }
+   $audioCmake = Join-Path $audioPlugin.path 'windows\CMakeLists.txt'
+   $cmakeText = Get-Content $audioCmake -Raw
+   if ($cmakeText -notmatch 'CHEPEBEAT_REAL_SOURCE_DIR') {
+     $old = 'WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}'
+     if (-not $cmakeText.Contains($old)) { throw 'Cambió el CMake de audiotags; revisar la corrección.' }
+     $cmakeText = $cmakeText.Replace('execute_process(', 'get_filename_component(CHEPEBEAT_REAL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)' + [Environment]::NewLine + '  execute_process(')
+     $cmakeText = $cmakeText.Replace($old, 'WORKING_DIRECTORY "${CHEPEBEAT_REAL_SOURCE_DIR}"')
+     [IO.File]::WriteAllText($audioCmake,$cmakeText,[Text.UTF8Encoding]::new($false))
+   }
    & flutter build windows --release
    if($LASTEXITCODE -ne 0){throw 'Falló la compilación Windows.'}
    $release=Join-Path $work 'build\windows\x64\runner\Release'
