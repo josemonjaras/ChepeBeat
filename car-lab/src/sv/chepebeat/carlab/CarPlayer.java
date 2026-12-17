@@ -2,6 +2,10 @@ package sv.chepebeat.carlab;
 import android.app.Activity;
 import android.content.Context;
 import android.media.*;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Handler;
+import android.os.Looper;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
@@ -12,12 +16,32 @@ final class CarPlayer {
     interface Status {void show(String s);}
     private final Activity host; private final Status status; private final AudioManager audio;
     private final List<Uri> songs=new ArrayList<>();
+    private final MediaSession session;
+    private boolean visible=false,sppMode=false;
+    private Status observer=s->{};
+    private int metadataIndex=-1;
+    void setObserver(Status s){observer=s;}
+    void setVisible(boolean v){visible=v;session.setActive(v&&hasSongs());}
+    void setSppMode(boolean v){sppMode=v;}
+    private void standard(String name,Runnable action){if(!visible||sppMode){observer.show("AVRCP omitido "+name);return;}action.run();observer.show("AVRCP ejecutado "+name);}
     private MediaPlayer media; private int index=0; private boolean ready=false,wantPlay=false,repeat=false,focus=false;
     private final AudioManager.OnAudioFocusChangeListener focusListener=change->{if(change<=0)hostRunPause();};
-    CarPlayer(Activity a,Status s){host=a;status=s;audio=(AudioManager)a.getSystemService(Context.AUDIO_SERVICE);}
+    CarPlayer(Activity a,Status s){
+        host=a;status=s;audio=(AudioManager)a.getSystemService(Context.AUDIO_SERVICE);
+        session=new MediaSession(a,"ChepeBeatCar");
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS|MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setPlaybackToLocal(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        session.setCallback(new MediaSession.Callback(){
+            @Override public void onPlay(){standard("play",()->play());}
+            @Override public void onPause(){standard("pause",()->pause());}
+            @Override public void onSkipToNext(){standard("next",()->skip(1));}
+            @Override public void onSkipToPrevious(){standard("previous",()->skip(-1));}
+            @Override public void onStop(){standard("stop",()->pause());}
+        },new Handler(Looper.getMainLooper()));
+    }
     private void hostRunPause(){host.runOnUiThread(()->pause());}
     boolean hasSongs(){return !songs.isEmpty();}
-    void load(List<Uri> list){releaseMedia();abandon();songs.clear();songs.addAll(list);index=0;repeat=false;update("Listo");}
+    void load(List<Uri> list){releaseMedia();abandon();songs.clear();songs.addAll(list);index=0;metadataIndex=-1;repeat=false;session.setActive(visible&&hasSongs());update("Listo");}
     void command(int c){switch(c){case 0:play();break;case 2:skip(1);break;case 3:skip(-1);break;case 8:repeat=!repeat;if(media!=null&&ready)media.setLooping(repeat);update("Repetir "+(repeat?"activado":"desactivado"));break;default:break;}}
     void toggle(){if(wantPlay)pause();else play();}
     private boolean acquire(){if(focus)return true;focus=audio!=null&&audio.requestAudioFocus(focusListener,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;return focus;}
@@ -44,7 +68,22 @@ final class CarPlayer {
     void pause(){wantPlay=false;if(media!=null&&ready){try{if(media.isPlaying())media.pause();}catch(RuntimeException ignored){}}abandon();update("Pausado");}
     private void releaseMedia(){if(media!=null){media.release();media=null;}ready=false;wantPlay=false;}
     void release(){releaseMedia();abandon();}
+    void destroy(){release();session.setActive(false);session.release();}
     private void fail(){release();update("No se pudo reproducir el archivo");}
     private void update(String s){String name="Sin canciones";if(hasSongs()){name="Pista "+(index+1);try(Cursor c=host.getContentResolver().query(songs.get(index),new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}catch(Exception ignored){}}
-        status.show(s+" · "+name+" ("+(hasSongs()?index+1:0)+"/"+songs.size()+")"+(repeat?" · Bucle":""));}
+        status.show(s+" · "+name+" ("+(hasSongs()?index+1:0)+"/"+songs.size()+")"+(repeat?" · Bucle":""));
+        if(hasSongs()&&metadataIndex!=index){
+            String title=name,artist="",album="";
+            MediaMetadataRetriever mm=new MediaMetadataRetriever();
+            try{mm.setDataSource(host,songs.get(index));String t=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);if(t!=null&&!t.isEmpty())title=t;
+                String ar=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);if(ar!=null)artist=ar;
+                String al=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);if(al!=null)album=al;
+            }catch(Exception ignored){}finally{try{mm.release();}catch(Exception ignored){}}
+            session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).putString(MediaMetadata.METADATA_KEY_ALBUM,album).build());
+            metadataIndex=index;
+        }
+        int state=!hasSongs()?PlaybackState.STATE_NONE:wantPlay?(ready?PlaybackState.STATE_PLAYING:PlaybackState.STATE_BUFFERING):PlaybackState.STATE_PAUSED;
+        long pos=0;if(ready&&media!=null)try{pos=media.getCurrentPosition();}catch(Exception ignored){}
+        session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_STOP).setState(state,pos,state==PlaybackState.STATE_PLAYING?1f:0f).build());
+    }
 }
