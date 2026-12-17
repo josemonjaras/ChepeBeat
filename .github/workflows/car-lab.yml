@@ -38,6 +38,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ChepeBeat-Car-Lab-APK
-          path: car-lab/out/ChepeBeat-Car-Lab-v0.3.apk
+          path: car-lab/out/ChepeBeat-Car-Lab-v0.4.apk
           if-no-files-found: error
           retention-days: 30

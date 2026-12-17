@@ -18,6 +18,12 @@ public class MainActivity extends Activity {
     private TextView output;
     private Button scan, copy, listen;
     private Probe probe;
+    private CarPlayer player;
+    private Button arm;
+    private TextView playerStatus;
+    private android.speech.tts.TextToSpeech speech;
+    private boolean armed=false, visible=false;
+    private static final String HELLO="Hola Chepe, vamos a darle en la chincheta";
     private String priorReport="";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean registered=false, pending=false;
@@ -57,12 +63,20 @@ public class MainActivity extends Activity {
         title.setText("ChepeBeat Car Lab"); title.setTextSize(27); title.setTextColor(ORANGE);
         title.setTypeface(null,android.graphics.Typeface.BOLD); layout.addView(title);
         TextView intro=new TextView(this);
-        intro.setText("Diagnóstico SP 800 · v0.3\nCon el vehículo estacionado, conecta Bluetooth normalmente. Consulta SDP y captura opcional de hasta 128 bytes SPP de tu radio. Solo en memoria; revisa antes de compartir. Sin enviar comandos ni modificar la radio.");
+        intro.setText("Diagnóstico SP 800 · v0.4\nCon el vehículo estacionado, conecta Bluetooth normalmente. Prototipo musical SPP. Selecciona canciones y habilita los controles después de conectar. Prueba de 120 s en primer plano. No envía comandos ni modifica firmware.");
         intro.setTextColor(FG); intro.setTextSize(16); intro.setPadding(0,padding/2,0,padding);
         layout.addView(intro);
+        TextView greeting=new TextView(this); greeting.setText("📌 "+HELLO); greeting.setTextColor(ORANGE); greeting.setTextSize(18); layout.addView(greeting);
+        playerStatus=new TextView(this); playerStatus.setTextColor(FG); playerStatus.setTextSize(15); layout.addView(playerStatus);
+        player=new CarPlayer(this,s->playerStatus.setText(s));
+        playerStatus.setText("Selecciona dos o más canciones locales.");
+        button(layout,"Elegir canciones").setOnClickListener(v->chooseSongs());
+        button(layout,"Reproducir / pausar en móvil").setOnClickListener(v->player.toggle());
+        arm=button(layout,"Habilitar controles de la radio"); arm.setEnabled(false);
+        arm.setOnClickListener(v->{if(probe==null||!probe.connected)return; if(!player.hasSongs()){Toast.makeText(this,"Selecciona canciones primero.",Toast.LENGTH_SHORT).show();return;} armed=!armed; arm.setText(armed?"Deshabilitar controles de la radio":"Habilitar controles de la radio");});
         Button refresh=button(layout,"Detectar SP 800");
         scan=button(layout,"Consultar servicios (SDP)");
-        listen=button(layout,"Capturar SPP (45 s)");
+        listen=button(layout,"Conectar SPP (120 s)");
         listen.setEnabled(false);
         listen.setOnClickListener(v->{ if(probe==null) startProbe(); else finishProbe(probe,"Prueba detenida."); });
         copy=button(layout,"Copiar diagnóstico");
@@ -79,6 +93,7 @@ public class MainActivity extends Activity {
         BluetoothManager manager=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);
         adapter=manager==null?null:manager.getAdapter();
         show("Pulsa Detectar SP 800 para comenzar.");
+        if(state==null){Toast.makeText(this,HELLO,Toast.LENGTH_LONG).show(); speech=new android.speech.tts.TextToSpeech(this,status->handler.post(()->{if(speech==null||!visible||status!=android.speech.tts.TextToSpeech.SUCCESS)return; int lang=speech.setLanguage(new Locale("es","SV")); if(lang<0)lang=speech.setLanguage(new Locale("es")); if(lang>=0){speech.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()); speech.speak(HELLO,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"hola-chepe");}}));}
     }
     private Button button(LinearLayout parent,String label) {
         Button b=new Button(this); b.setText(label); b.setAllCaps(false); b.setTextSize(16);
@@ -90,7 +105,7 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT<31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;
     }
     private void show(String s) {
-        result="ChepeBeat Car Lab v0.3\nAndroid API "+Build.VERSION.SDK_INT+"\n"+s;
+        result="ChepeBeat Car Lab v0.4\nAndroid API "+Build.VERSION.SDK_INT+"\n"+s;
         output.setText(result);
     }
     private void detect() {
@@ -173,21 +188,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void chooseSongs() {
+        if(probe!=null)finishProbe(probe,"Prueba detenida para seleccionar canciones.");
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("audio/*"); i.addCategory(Intent.CATEGORY_OPENABLE); i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true); startActivityForResult(i,201);
+    }
+    @Override protected void onActivityResult(int request,int code,Intent data){super.onActivityResult(request,code,data); if(request!=201||code!=RESULT_OK||data==null)return; ArrayList<android.net.Uri> songs=new ArrayList<>(); ClipData clip=data.getClipData(); if(clip!=null){for(int n=0;n<clip.getItemCount()&&n<100;n++)songs.add(clip.getItemAt(n).getUri());}else if(data.getData()!=null)songs.add(data.getData()); player.load(songs);}
     private void startProbe() {
         if (!allowed() || radio==null || pending || probe!=null) {
             Toast.makeText(this,"Primero detecta SP 800 y termina la consulta SDP.",Toast.LENGTH_SHORT).show(); return;
         }
-        priorReport=result;
+        priorReport=result.length()>12000?result.substring(result.length()-12000):result;
+        armed=false; arm.setEnabled(false); arm.setText("Habilitar controles de la radio");
         Probe p=new Probe(radio);
         probe=p; scan.setEnabled(false); listen.setText("Detener prueba SPP");
         show("Prueba SPP entrante\nPreparando escucha autenticada. No se envían datos.");
-        handler.postDelayed(p.deadline,45000);
+        handler.postDelayed(p.deadline,120000);
         new Thread(p,"SP800-receive-only").start();
     }
     private void finishProbe(Probe p,String reason) {
         if(probe!=p) return;
         probe=null; handler.removeCallbacks(p.deadline); p.stop();
-        scan.setEnabled(radio!=null); listen.setText("Capturar SPP (45 s)");
+        armed=false; arm.setEnabled(false); arm.setText("Habilitar controles de la radio"); player.pause();
+        scan.setEnabled(radio!=null); listen.setText("Conectar SPP (120 s)");
         result=priorReport+"\n\n--- Prueba SPP entrante ---\n"+reason+
             "\nServicio SPP local publicado: "+(p.published?"sí":"no confirmado")+
             "\nConexión autenticada desde SP 800: "+(p.connected?"sí":"no observada")+
@@ -200,6 +222,8 @@ public class MainActivity extends Activity {
         volatile boolean stopped=false, published=false, connected=false;
         volatile int count=0;
         final StringBuilder hex=new StringBuilder();
+        final StringBuilder frames=new StringBuilder();
+        final SppParser parser=new SppParser();
         final StringBuilder reads=new StringBuilder();
         final long started=SystemClock.elapsedRealtime();
         long connectedAt=0;
@@ -208,13 +232,14 @@ public class MainActivity extends Activity {
             reads.append("+").append(SystemClock.elapsedRealtime()-connectedAt).append(" ms: ").append(n).append(" bytes\n");
             for(int i=0;i<n;i++) { if(hex.length()>0)hex.append(' '); int v=data[i]&255; hex.append("0123456789ABCDEF".charAt(v>>>4)).append("0123456789ABCDEF".charAt(v&15)); }
             count+=n;
+            parser.feed(data,n,payload->{ String label=SppParser.describe(payload); frames.append(label).append('\n'); if(payload.length==3&&(payload[0]&255)==0x91&&(payload[1]&255)==0x0f){ int cmd=payload[2]&255; handler.post(()->{if(probe==this&&armed&&visible)player.command(cmd);}); }});
         }
         synchronized String traceReport() {
-            return "Bytes capturados: "+count+" / 128\nHEX: "+(hex.length()==0?"(sin datos)":hex.toString())+"\nLecturas RFCOMM (no equivalen necesariamente a mensajes):\n"+reads.toString();
+            return "Bytes capturados: "+count+" / 512\nHEX: "+(hex.length()==0?"(sin datos)":hex.toString())+"\nLecturas RFCOMM (no equivalen necesariamente a mensajes):\n"+reads.toString()+"\nTramas validadas:\n"+frames.toString();
         }
         BluetoothServerSocket server;
         BluetoothSocket peer;
-        final Runnable deadline=()->finishProbe(this,"Tiempo de captura agotado (45 s).");
+        final Runnable deadline=()->finishProbe(this,"Tiempo de captura agotado (120 s).");
         Probe(BluetoothDevice d) { expected=d; }
         synchronized boolean setServer(BluetoothServerSocket s) throws java.io.IOException {
             if(stopped){s.close();return false;} server=s;return true;
@@ -243,12 +268,13 @@ public class MainActivity extends Activity {
                     if(!setPeer(incoming))return;
                     connectedAt=SystemClock.elapsedRealtime();
                     connected=true;
+                    handler.post(()->{if(probe==this)arm.setEnabled(true);});
                     s.close();
                     update("SP 800 abrió una conexión. Escuchando sin responder.");
                     java.io.InputStream input=incoming.getInputStream();
-                    byte[] buf=new byte[128];
-                    while(!stopped && count<128) {
-                        int n=input.read(buf,0,Math.min(buf.length,128-count));
+                    byte[] buf=new byte[512];
+                    while(!stopped && count<512) {
+                        int n=input.read(buf,0,Math.min(buf.length,512-count));
                         if(n<0)break;
                         if(n==0)continue;
                         record(buf,n);
@@ -263,7 +289,9 @@ public class MainActivity extends Activity {
             } finally { stop(); }
         }
     }
+    @Override protected void onStart(){super.onStart();visible=true;}
     @Override protected void onStop() {
+        visible=false; player.pause(); if(speech!=null)speech.stop();
         if(probe!=null)finishProbe(probe,"Prueba detenida al salir de la aplicación.");
         super.onStop();
     }
@@ -272,6 +300,7 @@ public class MainActivity extends Activity {
         if(probe!=null)finishProbe(probe,"Prueba cerrada.");
         pending=false; handler.removeCallbacks(timeout);
         if (registered) unregisterReceiver(receiver);
+        if(player!=null)player.release(); if(speech!=null){speech.stop();speech.shutdown();speech=null;}
         super.onDestroy();
     }
 }
