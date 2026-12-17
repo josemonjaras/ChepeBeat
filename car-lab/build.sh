@@ -14,6 +14,6 @@ mapfile -t CLASSES < <(find out/classes -name '*.class')
 (cd out/dex && zip -j ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
 keytool -genkeypair -keystore out/lab.jks -storepass android -keypass android -alias carlab -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=ChepeBeat Car Lab Test" -noprompt
-"$BT/apksigner" sign --ks out/lab.jks --ks-pass pass:android --key-pass pass:android --out out/ChepeBeat-Car-Lab-v0.2.apk out/aligned.apk
-"$BT/apksigner" verify --verbose --print-certs out/ChepeBeat-Car-Lab-v0.2.apk
-"$BT/aapt2" dump badging out/ChepeBeat-Car-Lab-v0.2.apk
+"$BT/apksigner" sign --ks out/lab.jks --ks-pass pass:android --key-pass pass:android --out out/ChepeBeat-Car-Lab-v0.3.apk out/aligned.apk
+"$BT/apksigner" verify --verbose --print-certs out/ChepeBeat-Car-Lab-v0.3.apk
+"$BT/aapt2" dump badging out/ChepeBeat-Car-Lab-v0.3.apk
