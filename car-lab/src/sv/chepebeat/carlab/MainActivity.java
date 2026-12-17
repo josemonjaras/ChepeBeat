@@ -16,7 +16,9 @@ public class MainActivity extends Activity {
     private BluetoothAdapter adapter;
     private BluetoothDevice radio;
     private TextView output;
-    private Button scan, copy;
+    private Button scan, copy, listen;
+    private Probe probe;
+    private String priorReport="";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean registered=false, pending=false;
     private String result="";
@@ -55,11 +57,14 @@ public class MainActivity extends Activity {
         title.setText("ChepeBeat Car Lab"); title.setTextSize(27); title.setTextColor(ORANGE);
         title.setTypeface(null,android.graphics.Typeface.BOLD); layout.addView(title);
         TextView intro=new TextView(this);
-        intro.setText("Diagnóstico SP 800 · v0.1\nCon el vehículo estacionado, conecta Bluetooth normalmente. Solo consultamos servicios; no abrimos un canal de control ni modificamos la radio.");
+        intro.setText("Diagnóstico SP 800 · v0.2\nCon el vehículo estacionado, conecta Bluetooth normalmente. Consulta SDP y prueba opcional de recepción SPP. No enviamos comandos ni modificamos la radio.");
         intro.setTextColor(FG); intro.setTextSize(16); intro.setPadding(0,padding/2,0,padding);
         layout.addView(intro);
         Button refresh=button(layout,"Detectar SP 800");
         scan=button(layout,"Consultar servicios (SDP)");
+        listen=button(layout,"Escuchar SPP (45 s)");
+        listen.setEnabled(false);
+        listen.setOnClickListener(v->{ if(probe==null) startProbe(); else finishProbe(probe,"Prueba detenida."); });
         copy=button(layout,"Copiar diagnóstico");
         output=new TextView(this); output.setTextColor(FG); output.setTextSize(15);
         output.setTextIsSelectable(true); output.setPadding(0,padding,0,padding);
@@ -85,10 +90,12 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT<31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;
     }
     private void show(String s) {
-        result="ChepeBeat Car Lab v0.1\nAndroid API "+Build.VERSION.SDK_INT+"\n"+s;
+        result="ChepeBeat Car Lab v0.2\nAndroid API "+Build.VERSION.SDK_INT+"\n"+s;
         output.setText(result);
     }
     private void detect() {
+        if(probe!=null) return;
+        listen.setEnabled(false);
         pending=false; handler.removeCallbacks(timeout); radio=null; scan.setEnabled(false);
         if (!allowed()) { requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},100); return; }
         try {
@@ -98,7 +105,7 @@ public class MainActivity extends Activity {
                 if (name!=null && name.replaceAll("[^A-Za-z0-9]","").equalsIgnoreCase("SP800")) { radio=d; break; }
             }
             if (radio==null) { show("SP 800 no aparece entre los dispositivos emparejados. Empareja la radio en los ajustes normales del móvil."); return; }
-            scan.setEnabled(true);
+            scan.setEnabled(true); listen.setEnabled(true);
             render("Dispositivo emparejado detectado. Servicios en caché; pulsa Consultar para solicitar SDP.",radio.getUuids());
         } catch (SecurityException e) { show("Android no permite acceder al Bluetooth. Revisa el permiso Dispositivos cercanos."); }
     }
@@ -108,7 +115,7 @@ public class MainActivity extends Activity {
         else if (code==100) show("Permiso Dispositivos cercanos denegado.");
     }
     private void query() {
-        if (!allowed() || radio==null || pending) return;
+        if (!allowed() || radio==null || pending || probe!=null) return;
         try {
             if (!registered) {
                 IntentFilter filter=new IntentFilter(BluetoothDevice.ACTION_UUID);
@@ -160,11 +167,94 @@ public class MainActivity extends Activity {
             case "0000111e": return "Hands-Free";
             case "0000111f": return "Hands-Free Audio Gateway";
             case "00001108": return "Headset";
+            case "00001124": return "HID / Human Interface Device";
             case "0000112f": return "Phonebook Access Server (solo identificación)";
             default: return "Servicio Bluetooth estándar / otro";
         }
     }
+
+    private void startProbe() {
+        if (!allowed() || radio==null || pending || probe!=null) {
+            Toast.makeText(this,"Primero detecta SP 800 y termina la consulta SDP.",Toast.LENGTH_SHORT).show(); return;
+        }
+        priorReport=result;
+        Probe p=new Probe(radio);
+        probe=p; scan.setEnabled(false); listen.setText("Detener prueba SPP");
+        show("Prueba SPP entrante\nPreparando escucha autenticada. No se envían datos.");
+        handler.postDelayed(p.deadline,45000);
+        new Thread(p,"SP800-receive-only").start();
+    }
+    private void finishProbe(Probe p,String reason) {
+        if(probe!=p) return;
+        probe=null; handler.removeCallbacks(p.deadline); p.stop();
+        scan.setEnabled(radio!=null); listen.setText("Escuchar SPP (45 s)");
+        result=priorReport+"\n\n--- Prueba SPP entrante ---\n"+reason+
+            "\nServicio SPP local publicado: "+(p.published?"sí":"no confirmado")+
+            "\nConexión autenticada desde SP 800: "+(p.connected?"sí":"no observada")+
+            "\nBytes recibidos (sin guardar contenido): "+p.count+
+            "\nNo se enviaron datos. Servicio cerrado. Un resultado negativo no descarta otro UUID, rol o protocolo.";
+        output.setText(result);
+    }
+    private final class Probe implements Runnable {
+        final BluetoothDevice expected;
+        volatile boolean stopped=false, published=false, connected=false;
+        volatile int count=0;
+        BluetoothServerSocket server;
+        BluetoothSocket peer;
+        final Runnable deadline=()->finishProbe(this,"Tiempo de prueba agotado (45 s).");
+        Probe(BluetoothDevice d) { expected=d; }
+        synchronized boolean setServer(BluetoothServerSocket s) throws java.io.IOException {
+            if(stopped){s.close();return false;} server=s;return true;
+        }
+        synchronized boolean setPeer(BluetoothSocket s) throws java.io.IOException {
+            if(stopped){s.close();return false;} peer=s;return true;
+        }
+        synchronized void stop() {
+            stopped=true;
+            if(server!=null) try{server.close();}catch(java.io.IOException ignored){}
+            if(peer!=null) try{peer.close();}catch(java.io.IOException ignored){}
+        }
+        void update(String message) {
+            handler.post(()->{if(probe==this) show("Prueba SPP entrante\n"+message+"\nConexión SP 800: "+(connected?"sí":"no observada")+"\nBytes recibidos: "+count+"\nNo enviamos datos.");});
+        }
+        void done(String message) { handler.post(()->finishProbe(this,message)); }
+        @Override public void run() {
+            try {
+                BluetoothServerSocket s=adapter.listenUsingRfcommWithServiceRecord("ChepeBeat Car Lab",UUID.fromString("00001101-0000-1000-8000-00805f9b34fb"));
+                if(!setServer(s))return;
+                published=true;
+                update("Escuchando. Pulsa el robot Android en la radio ahora, con el vehículo estacionado.");
+                while(!stopped) {
+                    BluetoothSocket incoming=s.accept();
+                    if(!expected.equals(incoming.getRemoteDevice())) { incoming.close(); continue; }
+                    if(!setPeer(incoming))return;
+                    connected=true;
+                    s.close();
+                    update("SP 800 abrió una conexión. Escuchando sin responder.");
+                    java.io.InputStream input=incoming.getInputStream();
+                    byte[] buf=new byte[256];
+                    while(!stopped && count<4096) {
+                        int n=input.read(buf,0,Math.min(buf.length,4096-count));
+                        if(n<0)break;
+                        count+=n;
+                        Arrays.fill(buf,(byte)0);
+                        update("SP 800 conectado. Recepción únicamente; contenido descartado.");
+                    }
+                    done("Conexión finalizada o límite de recepción alcanzado.");
+                    return;
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                if(!stopped) done("Escucha finalizada: "+e.getClass().getSimpleName()+".");
+            } finally { stop(); }
+        }
+    }
+    @Override protected void onStop() {
+        if(probe!=null)finishProbe(probe,"Prueba detenida al salir de la aplicación.");
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        if(probe!=null)finishProbe(probe,"Prueba cerrada.");
         pending=false; handler.removeCallbacks(timeout);
         if (registered) unregisterReceiver(receiver);
         super.onDestroy();
