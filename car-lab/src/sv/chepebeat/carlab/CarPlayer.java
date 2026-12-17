@@ -12,19 +12,31 @@ import android.database.Cursor;
 import android.provider.OpenableColumns;
 import java.util.ArrayList;
 import java.util.List;
-/** Foreground-only test player. No control of third-party applications. */
+/** Service-owned player. No control of third-party applications. */
 final class CarPlayer {
     interface Status {void show(String s);}
     private final Context host; private final Status status; private final AudioManager audio;
     private final List<Uri> songs=new ArrayList<>();
     private final MediaSession session;
     private boolean visible=false,sppMode=false;
+    private long lastTransport=-10000;private int lastTransportCmd=-1;private String lastTransportSource="";
     private Status observer=s->{};
     private int metadataIndex=-1;
     void setObserver(Status s){observer=s;}
     void setVisible(boolean v){visible=v;session.setActive(v&&hasSongs());}
     void setSppMode(boolean v){sppMode=v;}
-    private void standard(String name,Runnable action){if(!visible||(sppMode&&!name.equals("pause")&&!name.equals("stop"))){observer.show("AVRCP omitido "+name);return;}action.run();observer.show("AVRCP ejecutado "+name);}
+    private boolean crossDuplicate(int cmd,String source){
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(cmd==lastTransportCmd&&!source.equals(lastTransportSource)&&now-lastTransport<850){observer.show(source+" duplicado de "+lastTransportSource+" omitido");return true;}
+        lastTransport=now;lastTransportCmd=cmd;lastTransportSource=source;return false;
+    }
+    void sppCommand(int c){if(!crossDuplicate(c,"SPP")){command(c);observer.show("SPP aplicado "+c);}}
+    private void standard(String name,Runnable action){
+        if(!visible){observer.show("AVRCP inactivo "+name);return;}
+        int cmd=name.equals("play")?0:name.equals("next")?2:name.equals("previous")?3:-1;
+        if(cmd>=0&&crossDuplicate(cmd,"AVRCP"))return;
+        action.run();observer.show("AVRCP aplicado "+name);
+    }
     private Surface surface;
     void setSurface(Surface s){surface=s;if(media!=null)try{media.setSurface(s);}catch(RuntimeException ignored){}}
     boolean wantsPlayback(){return wantPlay;}

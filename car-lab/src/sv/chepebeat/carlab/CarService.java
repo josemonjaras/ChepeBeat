@@ -62,8 +62,10 @@ public final class CarService extends Service {
     String connection(){return connection;}
     String greeting(){return greetingState;}
     boolean active(){return running;}
+    boolean sppRequested(){return link!=null;}
+    void skip(int delta){if(!player.hasSongs())return;greeting.cancel();if(!running&&!foreground(link!=null))return;player.skip(delta);event(delta>0?"Móvil: siguiente":"Móvil: anterior");}
     boolean hasSongs(){return player.hasSongs();}
-    String report(){StringBuilder s=new StringBuilder("ChepeBeat Car Lab v0.6\nAndroid API ").append(Build.VERSION.SDK_INT).append("\n").append(connection).append("\n").append(playerState).append("\n").append(greetingState).append("\nTramas válidas: ").append(frameCount).append("\nÚltimas tramas (máx. 60):\n");for(String v:frames)s.append(v).append('\n');return s.append("\nAcciones:\n").append(log).append("\nSPP: solo recepción; no se envían respuestas.").toString();}
+    String report(){StringBuilder s=new StringBuilder("ChepeBeat Car Lab v0.7\nAndroid API ").append(Build.VERSION.SDK_INT).append("\n").append(connection).append("\n").append(playerState).append("\n").append(greetingState).append("\nTramas válidas: ").append(frameCount).append("\nÚltimas tramas (máx. 60):\n");for(String v:frames)s.append(v).append('\n');return s.append("\nAcciones:\n").append(log).append("\nSPP: solo recepción; no se envían respuestas.").toString();}
     boolean allowed(){return Build.VERSION.SDK_INT<31||checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)==android.content.pm.PackageManager.PERMISSION_GRANTED;}
     boolean detect(){
         if(!allowed()){connection="Permiso Bluetooth requerido";changed();return false;}
@@ -96,11 +98,11 @@ public final class CarService extends Service {
     }
     void toggle(){if(!player.hasSongs()){event("Selecciona archivos");return;}greeting.cancel();if(!running&&!foreground(link!=null))return;player.toggle();}
     void connect(){
-        if(link!=null){closeLink("SPP cerrado manualmente");return;}
+        if(link!=null){event("SPP ya solicitado");return;}
         if(!player.hasSongs()){event("Selecciona archivos antes de conectar");return;}
         if(!detect()||!foreground(true))return;
         greeting.cancel();armed=false;player.setSppMode(false);Link l=new Link(radio);link=l;
-        connection="SPP: esperando robot Android";event("Escucha iniciada");new Thread(l,"car-spp").start();
+        connection="SPP: preparando servicio";event("Escucha solicitada");new Thread(l,"car-spp").start();
     }
     void closeLink(String reason){Link l=link;link=null;if(l!=null)l.close();armed=false;player.setSppMode(false);connection="AVRCP · "+reason;event(reason);}
     void stopAll(){closeLink("Detenido");greeting.cancel();player.pause();player.setVisible(false);running=false;stopForeground(true);stopSelf();changed();}
@@ -112,28 +114,31 @@ public final class CarService extends Service {
         synchronized boolean server(BluetoothServerSocket s)throws IOException{if(closed){s.close();return false;}server=s;return true;}
         synchronized boolean peer(BluetoothSocket s)throws IOException{if(closed){s.close();return false;}peer=s;return true;}
         synchronized void close(){closed=true;if(server!=null)try{server.close();}catch(IOException ignored){}if(peer!=null)try{peer.close();}catch(IOException ignored){}}
-        void acceptFrame(byte[] p,long at){main.post(()->{
-            if(link!=this||closed)return;
+        void acceptFrame(byte[] p,long at){final long sessionStart=connectedAt;main.post(()->{
+            if(link!=this)return;
             String label=SppParser.describe(p);frameCount++;if(frames.size()>=60)frames.removeFirst();frames.addLast(label);
             if(armed&&p.length==3&&(p[0]&255)==0x91&&(p[1]&255)==0x0f){
                 int cmd=p[2]&255;
-                if(at-connectedAt<1200){event("SPP inicio ignorado "+label);return;}
+                if(at-sessionStart<1200){event("SPP inicio ignorado "+label);return;}
                 if(cmd==last&&at-lastAt<750){event("SPP repetición rápida omitida "+label);return;}
                 last=cmd;lastAt=at;
-                if(cmd==0||cmd==2||cmd==3||cmd==8){player.command(cmd);event("SPP ejecutado "+label);}else event("SPP sin mapeo "+label);
+                if(cmd==0||cmd==2||cmd==3||cmd==8){player.sppCommand(cmd);event("SPP recibido "+label);}else event("SPP sin mapeo "+label);
             }else changed();
         });}
         @Override public void run(){
             String reason="SPP desconectado";
             try{
                 BluetoothServerSocket s=adapter.listenUsingRfcommWithServiceRecord("ChepeBeat Car Lab",UUID.fromString("00001101-0000-1000-8000-00805f9b34fb"));if(!server(s))return;
+                main.post(()->{if(link==this){connection="SPP listo · pulsa el robot Android";event("Servicio SPP publicado");}});
                 while(!closed){
                     BluetoothSocket b=s.accept();if(!expected.equals(b.getRemoteDevice())){b.close();continue;}if(!peer(b))return;
                     connectedAt=SystemClock.elapsedRealtime();
-                    main.post(()->{if(link==this){armed=true;player.setSppMode(true);connection="SPP activo · SP 800";event("SPP conectado");}});
-                    s.close();SppParser parser=new SppParser();InputStream in=b.getInputStream();byte[] buffer=new byte[512];
-                    while(!closed){int n=in.read(buffer);if(n<0)break;if(n>0)parser.feed(buffer,n,p->acceptFrame(p,SystemClock.elapsedRealtime()));}
-                    break;
+                    main.post(()->{if(link==this){armed=true;last=-1;lastAt=-10000;player.setSppMode(true);connection="SPP activo · SP 800";event("SPP conectado");}});
+                    SppParser parser=new SppParser();InputStream in=b.getInputStream();byte[] buffer=new byte[512];
+                    try{while(!closed){int n=in.read(buffer);if(n<0)break;if(n>0)parser.feed(buffer,n,p->acceptFrame(p,SystemClock.elapsedRealtime()));}}
+                    catch(IOException e){if(closed)break;}
+                    finally{try{b.close();}catch(IOException ignored){}}
+                    main.post(()->{if(link==this){armed=false;player.setSppMode(false);connection="SPP listo · reconecta robot Android";event("Cliente SPP desconectado; escucha disponible");}});
                 }
             }catch(IOException|RuntimeException e){reason="SPP finalizado: "+e.getClass().getSimpleName();}
             finally{close();String msg=reason;main.post(()->{if(link==this)closeLink(msg);});}
