@@ -1,0 +1,35 @@
+name: ChepeBeat Car Lab - APK
+on:
+  push:
+    branches: [ChepeBeat-Car]
+    paths:
+      - 'car-lab/**'
+      - '.github/workflows/car-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  car-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Preparar SDK Android
+        shell: bash
+        run: |
+          (set +o pipefail; yes | sdkmanager --licenses)
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Compilar y verificar APK
+        run: bash car-lab/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChepeBeat-Car-Lab-APK
+          path: car-lab/out/ChepeBeat-Car-Lab-v0.1.apk
+          if-no-files-found: error
+          retention-days: 30
