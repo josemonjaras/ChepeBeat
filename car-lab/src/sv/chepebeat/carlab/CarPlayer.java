@@ -1,5 +1,6 @@
 package sv.chepebeat.carlab;
-import android.app.Activity;
+import android.view.Surface;
+import android.os.PowerManager;
 import android.content.Context;
 import android.media.*;
 import android.media.session.MediaSession;
@@ -14,7 +15,7 @@ import java.util.List;
 /** Foreground-only test player. No control of third-party applications. */
 final class CarPlayer {
     interface Status {void show(String s);}
-    private final Activity host; private final Status status; private final AudioManager audio;
+    private final Context host; private final Status status; private final AudioManager audio;
     private final List<Uri> songs=new ArrayList<>();
     private final MediaSession session;
     private boolean visible=false,sppMode=false;
@@ -23,10 +24,14 @@ final class CarPlayer {
     void setObserver(Status s){observer=s;}
     void setVisible(boolean v){visible=v;session.setActive(v&&hasSongs());}
     void setSppMode(boolean v){sppMode=v;}
-    private void standard(String name,Runnable action){if(!visible||sppMode){observer.show("AVRCP omitido "+name);return;}action.run();observer.show("AVRCP ejecutado "+name);}
+    private void standard(String name,Runnable action){if(!visible||(sppMode&&!name.equals("pause")&&!name.equals("stop"))){observer.show("AVRCP omitido "+name);return;}action.run();observer.show("AVRCP ejecutado "+name);}
+    private Surface surface;
+    void setSurface(Surface s){surface=s;if(media!=null)try{media.setSurface(s);}catch(RuntimeException ignored){}}
+    boolean wantsPlayback(){return wantPlay;}
+    MediaSession.Token token(){return session.getSessionToken();}
     private MediaPlayer media; private int index=0; private boolean ready=false,wantPlay=false,repeat=false,focus=false;
     private final AudioManager.OnAudioFocusChangeListener focusListener=change->{if(change<=0)hostRunPause();};
-    CarPlayer(Activity a,Status s){
+    CarPlayer(Context a,Status s){
         host=a;status=s;audio=(AudioManager)a.getSystemService(Context.AUDIO_SERVICE);
         session=new MediaSession(a,"ChepeBeatCar");
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS|MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
@@ -39,26 +44,28 @@ final class CarPlayer {
             @Override public void onStop(){standard("stop",()->pause());}
         },new Handler(Looper.getMainLooper()));
     }
-    private void hostRunPause(){host.runOnUiThread(()->pause());}
+    private void hostRunPause(){new Handler(Looper.getMainLooper()).post(()->pause());}
     boolean hasSongs(){return !songs.isEmpty();}
     void load(List<Uri> list){releaseMedia();abandon();songs.clear();songs.addAll(list);index=0;metadataIndex=-1;repeat=false;session.setActive(visible&&hasSongs());update("Listo");}
     void command(int c){switch(c){case 0:play();break;case 2:skip(1);break;case 3:skip(-1);break;case 8:repeat=!repeat;if(media!=null&&ready)media.setLooping(repeat);update("Repetir "+(repeat?"activado":"desactivado"));break;default:break;}}
     void toggle(){if(wantPlay)pause();else play();}
     private boolean acquire(){if(focus)return true;focus=audio!=null&&audio.requestAudioFocus(focusListener,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;return focus;}
     private void abandon(){if(focus&&audio!=null)audio.abandonAudioFocus(focusListener);focus=false;}
-    private void play(){
+    void play(){
         if(!hasSongs()){update("Selecciona canciones primero");return;}
         if(!acquire()){update("Android no concedió enfoque de audio");return;}
         wantPlay=true;
         if(media==null){open();return;}
         if(ready){try{media.start();update("Reproduciendo");}catch(RuntimeException e){fail();}}
     }
-    private void skip(int delta){if(!hasSongs())return;index=(index+delta+songs.size())%songs.size();releaseMedia();play();}
+    void skip(int delta){if(!hasSongs())return;index=(index+delta+songs.size())%songs.size();releaseMedia();play();}
     private void open(){
         try{
             MediaPlayer m=new MediaPlayer();media=m;ready=false;
             m.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             m.setDataSource(host,songs.get(index));
+            m.setWakeMode(host,PowerManager.PARTIAL_WAKE_LOCK);
+            if(surface!=null&&surface.isValid())m.setSurface(surface);
             m.setOnPreparedListener(p->{if(media!=p)return;ready=true;p.setLooping(repeat);if(wantPlay&&focus){try{p.start();update("Reproduciendo");}catch(RuntimeException e){fail();}}else update("Pausado");});
             m.setOnCompletionListener(p->{if(media==p&&wantPlay){if(index+1<songs.size())skip(1);else pause();}});
             m.setOnErrorListener((p,w,x)->{if(media==p)fail();return true;});
