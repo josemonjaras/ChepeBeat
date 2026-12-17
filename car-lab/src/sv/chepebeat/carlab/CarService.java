@@ -56,6 +56,7 @@ public final class CarService extends Service {
     void attach(Listener l){listener=l;changed();}
     void detach(Listener l){if(listener==l)listener=null;player.setSurface(null);}
     void setSurface(Surface s){player.setSurface(s);}
+    void videoEvent(String s){event("Video: "+s);}
     private void changed(){if(destroyed)return;if(listener!=null)listener.changed();if(running)try{getSystemService(NotificationManager.class).notify(NOTIFY,notification());}catch(RuntimeException ignored){}}
     private void event(String s){log.append(SystemClock.elapsedRealtime()).append(" | ").append(s).append(" | ").append(playerState).append('\n');if(log.length()>14000)log.delete(0,log.length()-14000);changed();}
     String state(){return playerState;}
@@ -65,7 +66,7 @@ public final class CarService extends Service {
     boolean sppRequested(){return link!=null;}
     void skip(int delta){if(!player.hasSongs())return;greeting.cancel();if(!running&&!foreground(link!=null))return;player.skip(delta);event(delta>0?"Móvil: siguiente":"Móvil: anterior");}
     boolean hasSongs(){return player.hasSongs();}
-    String report(){StringBuilder s=new StringBuilder("ChepeBeat Car Lab v0.7\nAndroid API ").append(Build.VERSION.SDK_INT).append("\n").append(connection).append("\n").append(playerState).append("\n").append(greetingState).append("\nTramas válidas: ").append(frameCount).append("\nÚltimas tramas (máx. 60):\n");for(String v:frames)s.append(v).append('\n');return s.append("\nAcciones:\n").append(log).append("\nSPP: solo recepción; no se envían respuestas.").toString();}
+    String report(){StringBuilder s=new StringBuilder("ChepeBeat Car Lab v0.8\nAndroid API ").append(Build.VERSION.SDK_INT).append("\n").append(connection).append("\n").append(playerState).append("\n").append(greetingState).append("\nTramas válidas: ").append(frameCount).append("\nÚltimas tramas (máx. 60):\n");for(String v:frames)s.append(v).append('\n');return s.append("\nAcciones:\n").append(log).append("\nSPP: solo recepción; no se envían respuestas.").toString();}
     boolean allowed(){return Build.VERSION.SDK_INT<31||checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)==android.content.pm.PackageManager.PERMISSION_GRANTED;}
     boolean detect(){
         if(!allowed()){connection="Permiso Bluetooth requerido";changed();return false;}
@@ -120,7 +121,7 @@ public final class CarService extends Service {
             if(armed&&p.length==3&&(p[0]&255)==0x91&&(p[1]&255)==0x0f){
                 int cmd=p[2]&255;
                 if(at-sessionStart<1200){event("SPP inicio ignorado "+label);return;}
-                if(cmd==last&&at-lastAt<750){event("SPP repetición rápida omitida "+label);return;}
+                if(cmd==last&&at-lastAt<750){lastAt=at;event("SPP repetición rápida omitida "+label);return;}
                 last=cmd;lastAt=at;
                 if(cmd==0||cmd==2||cmd==3||cmd==8){player.sppCommand(cmd);event("SPP recibido "+label);}else event("SPP sin mapeo "+label);
             }else changed();

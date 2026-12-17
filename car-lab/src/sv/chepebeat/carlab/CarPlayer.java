@@ -30,10 +30,10 @@ final class CarPlayer {
         if(cmd==lastTransportCmd&&!source.equals(lastTransportSource)&&now-lastTransport<850){observer.show(source+" duplicado de "+lastTransportSource+" omitido");return true;}
         lastTransport=now;lastTransportCmd=cmd;lastTransportSource=source;return false;
     }
-    void sppCommand(int c){if(!crossDuplicate(c,"SPP")){command(c);observer.show("SPP aplicado "+c);}}
+    void sppCommand(int c){if(!crossDuplicate(c,"SPP")){if(c==0)toggle();else command(c);observer.show("SPP aplicado "+c+(c==0?(wantPlay?" · reproducir":" · pausa"):""));}}
     private void standard(String name,Runnable action){
         if(!visible){observer.show("AVRCP inactivo "+name);return;}
-        int cmd=name.equals("play")?0:name.equals("next")?2:name.equals("previous")?3:-1;
+        int cmd=(name.equals("play")||name.equals("pause"))?0:name.equals("next")?2:name.equals("previous")?3:-1;
         if(cmd>=0&&crossDuplicate(cmd,"AVRCP"))return;
         action.run();observer.show("AVRCP aplicado "+name);
     }
@@ -92,13 +92,14 @@ final class CarPlayer {
     private void update(String s){String name="Sin canciones";if(hasSongs()){name="Pista "+(index+1);try(Cursor c=host.getContentResolver().query(songs.get(index),new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}catch(Exception ignored){}}
         status.show(s+" · "+name+" ("+(hasSongs()?index+1:0)+"/"+songs.size()+")"+(repeat?" · Bucle":""));
         if(hasSongs()&&metadataIndex!=index){
-            String title=name,artist="",album="";
+            String title=name,artist="",album="";long duration=-1;
             MediaMetadataRetriever mm=new MediaMetadataRetriever();
             try{mm.setDataSource(host,songs.get(index));String t=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);if(t!=null&&!t.isEmpty())title=t;
                 String ar=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);if(ar!=null)artist=ar;
                 String al=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);if(al!=null)album=al;
+                String du=mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);if(du!=null)try{duration=Long.parseLong(du);}catch(NumberFormatException ignored){}
             }catch(Exception ignored){}finally{try{mm.release();}catch(Exception ignored){}}
-            session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).putString(MediaMetadata.METADATA_KEY_ALBUM,album).build());
+            MediaMetadata.Builder meta=new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,artist).putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,artist).putString(MediaMetadata.METADATA_KEY_ALBUM,album).putString(MediaMetadata.METADATA_KEY_MEDIA_ID,String.valueOf(index)).putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER,index+1).putLong(MediaMetadata.METADATA_KEY_NUM_TRACKS,songs.size());if(duration>=0)meta.putLong(MediaMetadata.METADATA_KEY_DURATION,duration);session.setMetadata(meta.build());
             metadataIndex=index;
         }
         int state=!hasSongs()?PlaybackState.STATE_NONE:wantPlay?(ready?PlaybackState.STATE_PLAYING:PlaybackState.STATE_BUFFERING):PlaybackState.STATE_PAUSED;
